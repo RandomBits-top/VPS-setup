@@ -4,34 +4,38 @@ set -euo pipefail
 # --- CONFIGURATION ---
 NEW_USER="${1:-}"
 SSH_PUB_KEY="${2:-}"
-CF_TUNNEL_TOKEN="${3:-}"
-TIMEZONE="${4:-America/Vancouver}" # Optional 4th arg
+TIMEZONE="${3:-America/Vancouver}" # Optional 3rd arg
 
 if [[ $EUID -ne 0 ]]; then
    echo "Error: Run this script as root." >&2
    exit 1
 fi
 
-if [[ -z "$NEW_USER" || -z "$SSH_PUB_KEY" || -z "$CF_TUNNEL_TOKEN" ]]; then
-    echo "Usage: $0 <username> \"<ssh_public_key>\" \"<cf_tunnel_token>\" [timezone]"
+if [[ -z "$NEW_USER" || -z "$SSH_PUB_KEY" ]]; then
+    echo "Usage: $0 <username> \"<ssh_public_key>\" [timezone]"
     exit 1
 fi
 
-echo "==> 1. Updating Debian 12 & installing baseline + operational packages..."
+echo "==> 1. Updating Debian 12 & installing baseline packages (including wget & joe)..."
 export DEBIAN_FRONTEND=noninteractive
 apt-get update && apt-get full-upgrade -y
 apt-get install -y --no-install-recommends \
     sudo ufw unattended-upgrades apt-listchanges \
-    curl gnupg ca-certificates git jq htop ncdu tmux \
+    curl wget joe gnupg ca-certificates git jq htop ncdu tmux \
     systemd-timesyncd qemu-guest-agent
 apt-get autoremove -y && apt-get clean
 
-echo "==> 2. Setting timezone & enabling NTP clock sync..."
+echo "==> 2. Configuring joe editor (-nobackups)..."
+if [[ -f /etc/joe/joerc ]]; then
+    sed -i 's/^[[:space:]]*-nobackups/-nobackups/' /etc/joe/joerc
+fi
+
+echo "==> 3. Setting timezone & enabling NTP clock sync..."
 timedatectl set-timezone "$TIMEZONE"
 systemctl enable --now systemd-timesyncd
 systemctl enable --now qemu-guest-agent 2>/dev/null || true
 
-echo "==> 3. Adding 1GB swap file & tuning memory for 1GB RAM VPS..."
+echo "==> 4. Adding 1GB swap file & tuning sysctl for 1GB RAM VPS..."
 if ! swapon --show | grep -q '/swapfile'; then
     fallocate -l 1G /swapfile
     chmod 600 /swapfile
@@ -61,7 +65,7 @@ net.ipv4.icmp_echo_ignore_broadcasts = 1
 EOF
 sysctl --system >/dev/null
 
-echo "==> 4. Capping systemd-journald disk usage to 200MB..."
+echo "==> 5. Capping systemd-journald disk usage to 200MB..."
 mkdir -p /etc/systemd/journald.conf.d
 cat <<EOF > /etc/systemd/journald.conf.d/99-size.conf
 [Journal]
@@ -70,7 +74,7 @@ RuntimeMaxUse=50M
 EOF
 systemctl restart systemd-journald
 
-echo "==> 5. Creating sudo user '$NEW_USER' & installing SSH key..."
+echo "==> 6. Creating sudo user '$NEW_USER' & installing SSH key..."
 if ! id "$NEW_USER" &>/dev/null; then
     adduser --disabled-password --gecos "" "$NEW_USER"
 fi
@@ -86,21 +90,9 @@ echo "$SSH_PUB_KEY" > "$USER_HOME/.ssh/authorized_keys"
 chmod 600 "$USER_HOME/.ssh/authorized_keys"
 chown -R "$NEW_USER:$NEW_USER" "$USER_HOME/.ssh"
 
-echo "==> 6. Installing cloudflared & registering tunnel service..."
-mkdir -p --mode=0755 /usr/share/keyrings
-curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg | tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null
-echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared bookworm main' | tee /etc/apt/sources.list.d/cloudflared.list
-apt-get update && apt-get install -y cloudflared
-
-if ! systemctl is-active --quiet cloudflared; then
-    cloudflared service install "$CF_TUNNEL_TOKEN"
-fi
-systemctl enable --now cloudflared
-
-echo "==> 7. Hardening SSH & binding strictly to localhost..."
+echo "==> 7. Hardening SSH daemon..."
 cat <<EOF > /etc/ssh/sshd_config.d/99-hardening.conf
 Port 22
-ListenAddress 127.0.0.1
 PermitRootLogin no
 PasswordAuthentication no
 PermitEmptyPasswords no
@@ -123,16 +115,16 @@ MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com
 HostKeyAlgorithms ssh-ed25519
 EOF
 
-# Ensure traditional ssh service is used rather than socket activation
 systemctl disable --now ssh.socket 2>/dev/null || true
 systemctl enable ssh
 sshd -t
 systemctl restart ssh
 
-echo "==> 8. Locking down UFW (zero inbound ports allowed)..."
+echo "==> 8. Enabling UFW (temporarily allowing SSH until 02-cloudflared.sh runs)..."
 ufw --force reset
 ufw default deny incoming
 ufw default allow outgoing
+ufw allow 22/tcp comment 'Temporary SSH before Cloudflare Tunnel'
 ufw --force enable
 
 echo "==> 9. Configuring automatic security updates & scheduled 03:30 reboots..."
@@ -150,6 +142,6 @@ Unattended-Upgrade::Automatic-Reboot-Time "03:30";
 EOF
 
 echo "================================================================="
-echo "DONE! Verify your tunnel shows 'HEALTHY' in Cloudflare Zero Trust,"
-echo "then test SSH from your client before closing this root session."
+echo "STAGE 1 COMPLETE!"
+echo "Verify 'grep ^-nobackups /etc/joe/joerc' and run 02-cloudflared.sh next."
 echo "================================================================="
