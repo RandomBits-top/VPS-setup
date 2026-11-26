@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# --- CONFIGURATION ---
+CF_TUNNEL_TOKEN="${1:-}"
+CF_SSH_CA_PUB="${2:-}" # Optional: Cloudflare Access SSH CA public key for short-lived certs
+
+if [[ $EUID -ne 0 ]]; then
+   echo "Error: Run this script as root." >&2
+   exit 1
+fi
+
+if [[ -z "$CF_TUNNEL_TOKEN" ]]; then
+    echo "Usage: $0 \"<cf_tunnel_token>\" [\"<cf_ssh_ca_public_key>\"]"
+    exit 1
+fi
+
+echo "==> 1. Adding Cloudflare apt repository & installing cloudflared..."
+mkdir -p --mode=0755 /usr/share/keyrings
+curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg | tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null
+echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared bookworm main' | tee /etc/apt/sources.list.d/cloudflared.list
+apt-get update && apt-get install -y --no-install-recommends cloudflared
+
+echo "==> 2. Registering and starting cloudflared service..."
+if ! systemctl is-active --quiet cloudflared; then
+    cloudflared service install "$CF_TUNNEL_TOKEN"
+fi
+systemctl enable --now cloudflared
+
+# Verify cloudflared started cleanly before sealing port 22
+if ! systemctl is-active --quiet cloudflared; then
+    echo "Error: cloudflared failed to start. Aborting firewall lockdown so you are not locked out." >&2
+    exit 1
+fi
+
+echo "==> 3. Binding SSH strictly to localhost (127.0.0.1)..."
+if ! grep -q '^ListenAddress 127.0.0.1' /etc/ssh/sshd_config.d/99-hardening.conf; then
+    echo "ListenAddress 127.0.0.1" >> /etc/ssh/sshd_config.d/99-hardening.conf
+fi
+
+# Optional: Configure Cloudflare Short-Lived SSH Certificates if CA key was passed
+if [[ -n "$CF_SSH_CA_PUB" ]]; then
+    echo "==> 3b. Configuring Cloudflare Access SSH CA for short-lived certificates..."
+    echo "$CF_SSH_CA_PUB" > /etc/ssh/ca.pub
+    chmod 644 /etc/ssh/ca.pub
+    if ! grep -q '^TrustedUserCAKeys /etc/ssh/ca.pub' /etc/ssh/sshd_config.d/99-hardening.conf; then
+        echo "TrustedUserCAKeys /etc/ssh/ca.pub" >> /etc/ssh/sshd_config.d/99-hardening.conf
+    fi
+fi
+
+sshd -t
+systemctl restart ssh
+
+echo "==> 4. Sealing UFW (removing public port 22; zero inbound ports open)..."
+ufw delete allow 22/tcp 2>/dev/null || true
+ufw reload
+
+echo "================================================================="
+echo "STAGE 2 COMPLETE! Zero inbound ports are open."
+echo "Keep this session open until you test SSH via Cloudflare Access in a new terminal."
+echo "================================================================="
