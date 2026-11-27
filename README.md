@@ -1,8 +1,10 @@
 # VPS-setup
 ## Bootstrap
 ```
-KEY=$(wget -qO- https://github.com/<github_username>.keys)
-wget -qO- https://github.com/RandomBits-top/VPS-setup/raw/refs/heads/main/setup-new-vps.sh | bash -s -- <username> "$KEY"
+USER=<username>
+KEY=$(wget -qO- https://github.com/$USER.keys)
+wget -qO- https://github.com/RandomBits-top/VPS-setup/raw/refs/heads/main/setup-new-vps.sh | bash -s -- "$USER" "$KEY"
+echo "$USER ALL=(ALL) NOPASSWD:ALL" | tee "/etc/sudoers.d/$USER" > /dev/null && chmod 0440 "/etc/sudoers.d/$USER"
 ```
 ## Updates
 ```
