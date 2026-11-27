@@ -74,7 +74,7 @@ id <your_email_prefix>
 # If not, create the user and grant sudo privileges
 sudo adduser <your_email_prefix>
 sudo usermod -aG sudo <your_email_prefix>
-```
+
 wget -q0 https://github.com/RandomBits-top/VPS-setup/raw/refs/heads/main/cf-ssh | bash -s -- 
 ```
 
