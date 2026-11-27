@@ -1,4 +1,9 @@
 # VPS-setup
+## Bootstrap
+```
+KEY=$(wget -qO- https://github.com/<github_username>.keys)
+wget -qO- https://github.com/RandomBits-top/VPS-setup/raw/refs/heads/main/setup-new-vps.sh | bash -s -- <username> "$KEY"
+```
 ## Updates
 ```
 sudo apt-get update
@@ -26,6 +31,7 @@ wget https://github.com/RandomBits-top/VPS-setup/raw/refs/heads/main/mkcert.sh
 ## Cheap DNS
 * Suggest Cloudfare (they do registration at cost) or Porkbun (they have a few TLDs that cloudflare doesn't support)
   * Look at .top as a cheap TLD (i.e. < $5/yr @ renewal)
+  * Also checkout NNNNNN.xyz domains at $1/yr 
   * Watch for cheap 1st year discounts and steep renewals!
 * Look at cloudflare tunnels for securing traffic to your VPS.   You can use with any registrar/DNS provide that supports adding NS records.
 ## Simple Webhosting
