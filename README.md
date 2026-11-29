@@ -59,6 +59,18 @@ Browser-based SSH relies on Cloudflare's short-lived SSH certificates rather tha
 2. Select the **SSH** application created in Step 2 from the dropdown.
 3. Click **Generate certificate**.
 4. Copy the generated **Public Key** (starts with `ecdsa-sha2-nistp256...`). This is your `<cf_ssh_ca_public_key>`.
+5. Put the public key in /etc/ssh/ca.pub
+6.```
+   if ! grep -q '^ListenAddress 127.0.0.1' /etc/ssh/sshd_config.d/99-hardening.conf; then
+    echo "ListenAddress 127.0.0.1" >> /etc/ssh/sshd_config.d/99-hardening.conf
+   fi
+   chmod 644 /etc/ssh/ca.pub
+   if ! grep -q '^TrustedUserCAKeys /etc/ssh/ca.pub' /etc/ssh/sshd_config.d/99-hardening.conf; then
+        echo "TrustedUserCAKeys /etc/ssh/ca.pub" >> /etc/ssh/sshd_config.d/99-hardening.conf
+    fi
+```
+7. ufw delete allow 22/tcp 2>/dev/null || true
+8. ufw reload
 
 ---
 
